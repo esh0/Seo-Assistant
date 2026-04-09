@@ -20,7 +20,7 @@ type SavedProductPhotosSettings = {
   provider: ProviderId;
   model: string;
   defaultMainPhotoPath: string;
-  contentSelectors: string[];
+  contentSelectorsRaw: string;
 };
 
 function loadMergedSettings(): Partial<SavedProductPhotosSettings> | null {
@@ -35,8 +35,8 @@ function loadMergedSettings(): Partial<SavedProductPhotosSettings> | null {
       }
       if (typeof j.model === "string") out.model = j.model;
       if (typeof j.defaultMainPhotoPath === "string") out.defaultMainPhotoPath = j.defaultMainPhotoPath;
-      if (Array.isArray(j.contentSelectors) && j.contentSelectors.every((x) => typeof x === "string")) {
-        out.contentSelectors = j.contentSelectors as string[];
+      if (typeof j.contentSelectorsRaw === "string") {
+        out.contentSelectorsRaw = j.contentSelectorsRaw;
       }
       if (Object.keys(out).length > 0) return out;
     }
@@ -148,7 +148,8 @@ export function ProductPhotosClient() {
   const [model, setModel] = useState("gpt-4o-mini");
 
   const [systemPrompt, setSystemPrompt] = useState(DEFAULT_PRODUCT_ALT_SYSTEM_PROMPT);
-  const [contentSelectors, setContentSelectors] = useState<string[]>([]);
+  const [contentSelectorsRaw, setContentSelectorsRaw] = useState("");
+  const contentSelectors = contentSelectorsRaw.split("\n").filter((s) => s.trim().length > 0);
 
   const [processing, setProcessing] = useState(false);
   const [result, setResult] = useState<ProductImageAgentResponse | null>(null);
@@ -231,8 +232,8 @@ export function ProductPhotosClient() {
     try {
       const saved = loadMergedSettings();
       if (saved?.systemPrompt) setSystemPrompt(saved.systemPrompt);
-      if (Array.isArray(saved?.contentSelectors)) {
-        setContentSelectors(saved.contentSelectors);
+      if (typeof saved?.contentSelectorsRaw === "string") {
+        setContentSelectorsRaw(saved.contentSelectorsRaw);
       }
       if (typeof saved?.defaultMainPhotoPath === "string") {
         setDefaultMainPhotoPath(saved.defaultMainPhotoPath);
@@ -270,14 +271,14 @@ export function ProductPhotosClient() {
         provider,
         model,
         defaultMainPhotoPath,
-        contentSelectors,
+        contentSelectorsRaw,
       };
       localStorage.setItem(LS_SETTINGS, JSON.stringify(payload));
       clearLegacySettingsKeys();
     } catch {
       /* ignore */
     }
-  }, [systemPrompt, provider, model, defaultMainPhotoPath, contentSelectors]);
+  }, [systemPrompt, provider, model, defaultMainPhotoPath, contentSelectorsRaw]);
 
   const effectiveProviders = useMemo(
     () => providers ?? STATIC_PROVIDERS,
@@ -322,6 +323,7 @@ export function ProductPhotosClient() {
   const resetSettings = useCallback(() => {
     setSystemPrompt(DEFAULT_PRODUCT_ALT_SYSTEM_PROMPT);
     setDefaultMainPhotoPath("");
+    setContentSelectorsRaw("");
 
     const first = effectiveProviders.find((p) => p.hasKey) ?? effectiveProviders[0];
     if (!first) return;
@@ -808,11 +810,9 @@ export function ProductPhotosClient() {
           <textarea
             id="settings-content-selectors"
             className="min-h-[80px] rounded-md border border-zinc-300 bg-white px-3 py-2 font-mono text-xs leading-relaxed dark:border-zinc-700 dark:bg-zinc-950"
-            placeholder={"#product-description\n.product-features\n[data-testid=\"specs\"]"}
-            value={contentSelectors.join("\n")}
-            onChange={(e) =>
-              setContentSelectors(e.target.value.split("\n").filter((s) => s.trim().length > 0))
-            }
+            placeholder={`#product-description\n.product-features\n[data-testid="specs"]`}
+            value={contentSelectorsRaw}
+            onChange={(e) => setContentSelectorsRaw(e.target.value)}
           />
         </div>
         <textarea

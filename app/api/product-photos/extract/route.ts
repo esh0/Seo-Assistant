@@ -7,7 +7,7 @@ import { assertPublicHttpUrl } from "@/lib/url";
 
 const bodySchema = z.object({
   url: z.string().url(),
-  contentSelectors: z.array(z.string()).optional(),
+  contentSelectors: z.array(z.string().max(500)).max(50).optional(),
 });
 
 const MAX_HTML = 3_000_000;

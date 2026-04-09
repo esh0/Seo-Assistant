@@ -105,7 +105,7 @@ export function extractProductTextFromHtml(
       try {
         $(sel).each((_, el) => {
           const t = $(el).text().replace(/\s+/g, " ").trim();
-          if (t.length > 0) customParts.push(t);
+          if (t.length > 3) customParts.push(t);
         });
       } catch {
         // invalid CSS selector — silently skip
