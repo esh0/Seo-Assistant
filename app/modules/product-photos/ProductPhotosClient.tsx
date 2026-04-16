@@ -21,6 +21,7 @@ type SavedProductPhotosSettings = {
   model: string;
   defaultMainPhotoPath: string;
   contentSelectorsRaw: string;
+  generateProductTitle: boolean;
 };
 
 function loadMergedSettings(): Partial<SavedProductPhotosSettings> | null {
@@ -37,6 +38,9 @@ function loadMergedSettings(): Partial<SavedProductPhotosSettings> | null {
       if (typeof j.defaultMainPhotoPath === "string") out.defaultMainPhotoPath = j.defaultMainPhotoPath;
       if (typeof j.contentSelectorsRaw === "string") {
         out.contentSelectorsRaw = j.contentSelectorsRaw;
+      }
+      if (typeof j.generateProductTitle === "boolean") {
+        out.generateProductTitle = j.generateProductTitle;
       }
       if (Object.keys(out).length > 0) return out;
     }
@@ -127,6 +131,15 @@ function ThumbGridScrollable({ children }: { children: ReactNode }) {
   );
 }
 
+/** Kilka przykładowych opisów oddziel linią zawierającą wyłącznie --- (nowa linia przed i po). */
+function splitReferenceProductDescriptions(raw: string): string[] {
+  return raw
+    .split(/\n---\n/g)
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .slice(0, 5);
+}
+
 export function ProductPhotosClient() {
   const [providers, setProviders] = useState<ProviderInfo[] | null>(null);
   const [openaiModels, setOpenaiModels] = useState<ModelOption[] | null>(null);
@@ -137,6 +150,9 @@ export function ProductPhotosClient() {
   /** Fragment URL zdjęć ze strony — dopasowane miniatury trafiają do „Wybrane” (zapis w Ustawieniach). */
   const [defaultMainPhotoPath, setDefaultMainPhotoPath] = useState("");
   const [additionalDescription, setAdditionalDescription] = useState("");
+  const [referenceProductDescriptionsRaw, setReferenceProductDescriptionsRaw] = useState("");
+  const [generateProductDescription, setGenerateProductDescription] = useState(false);
+  const [generateProductTitle, setGenerateProductTitle] = useState(false);
   const [extractedProductText, setExtractedProductText] = useState("");
   const [extracting, setExtracting] = useState(false);
 
@@ -155,6 +171,10 @@ export function ProductPhotosClient() {
   const [result, setResult] = useState<ProductImageAgentResponse | null>(null);
   const [lastSentItems, setLastSentItems] = useState<PickedImage[]>([]);
   const [processErr, setProcessErr] = useState<string | null>(null);
+  /** Czy ostatnie „Generuj” prosiło o proposedProductDescription (do komunikatu ostrzegawczego). */
+  const [lastRunRequestedDescription, setLastRunRequestedDescription] = useState(false);
+  /** Czy ostatnie „Generuj” prosiło o proposedProductTitle (do komunikatu ostrzegawczego). */
+  const [lastRunRequestedTitle, setLastRunRequestedTitle] = useState(false);
 
   const resultSectionRef = useRef<HTMLElement | null>(null);
   const settingsHydratedRef = useRef(false);
@@ -171,10 +191,15 @@ export function ProductPhotosClient() {
     });
     setPageUrl("");
     setAdditionalDescription("");
+    setReferenceProductDescriptionsRaw("");
+    setGenerateProductDescription(false);
+    setGenerateProductTitle(false);
     setExtractedProductText("");
     setResult(null);
     setLastSentItems([]);
     setProcessErr(null);
+    setLastRunRequestedDescription(false);
+    setLastRunRequestedTitle(false);
     setExtracting(false);
     setProcessing(false);
     if (fileInputRef.current) fileInputRef.current.value = "";
@@ -238,6 +263,9 @@ export function ProductPhotosClient() {
       if (typeof saved?.defaultMainPhotoPath === "string") {
         setDefaultMainPhotoPath(saved.defaultMainPhotoPath);
       }
+      if (typeof saved?.generateProductTitle === "boolean") {
+        setGenerateProductTitle(saved.generateProductTitle);
+      }
 
       const wantProvider =
         saved?.provider && providers.find((p) => p.id === saved.provider);
@@ -272,13 +300,14 @@ export function ProductPhotosClient() {
         model,
         defaultMainPhotoPath,
         contentSelectorsRaw,
+        generateProductTitle,
       };
       localStorage.setItem(LS_SETTINGS, JSON.stringify(payload));
       clearLegacySettingsKeys();
     } catch {
       /* ignore */
     }
-  }, [systemPrompt, provider, model, defaultMainPhotoPath, contentSelectorsRaw]);
+  }, [systemPrompt, provider, model, defaultMainPhotoPath, contentSelectorsRaw, generateProductTitle]);
 
   const effectiveProviders = useMemo(
     () => providers ?? STATIC_PROVIDERS,
@@ -375,7 +404,7 @@ export function ProductPhotosClient() {
 
   /** Po wygenerowaniu przewiń do sekcji Wynik. */
   useEffect(() => {
-    if (!result?.images?.length) return;
+    if (!result?.images?.length && !result?.proposedProductDescription && !result?.proposedProductTitles?.length) return;
     requestAnimationFrame(() => {
       resultSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
     });
@@ -443,6 +472,8 @@ export function ProductPhotosClient() {
     setProcessErr(null);
     setResult(null);
     setLastSentItems([]);
+    setLastRunRequestedDescription(generateProductDescription);
+    setLastRunRequestedTitle(generateProductTitle);
     const selected = picked.filter((q) => q.selected);
     if (!selected.length) {
       setProcessErr("Dodaj co najmniej jedno zdjęcie do sekcji „Wybrane zdjęcia”.");
@@ -466,6 +497,8 @@ export function ProductPhotosClient() {
         }
       }
 
+      const referenceBlocks = splitReferenceProductDescriptions(referenceProductDescriptionsRaw);
+
       const res = await fetch("/api/product-photos/process", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -477,6 +510,15 @@ export function ProductPhotosClient() {
           provider,
           model,
           items,
+          ...(generateProductDescription
+            ? {
+                generateProductDescription: true,
+                ...(referenceBlocks.length > 0
+                  ? { referenceProductDescriptions: referenceBlocks }
+                  : {}),
+              }
+            : {}),
+          ...(generateProductTitle ? { generateProductTitle: true } : {}),
         }),
       });
       const data = await res.json();
@@ -721,6 +763,66 @@ export function ProductPhotosClient() {
         />
       </section>
 
+      <section className="flex flex-col gap-3 rounded-xl border border-zinc-200 p-4 dark:border-zinc-800">
+        <div>
+          <h2 className="text-lg font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
+            Propozycja opisu produktu
+          </h2>
+          <p className="mt-1 text-sm text-zinc-600 dark:text-zinc-400">
+            Dla nowych produktów: agent może zaproponować opis na podstawie treści strony, zdjęć i — opcjonalnie —
+            przykładowych opisów podobnych produktów (wzór stylu, bez kopiowania treści).
+          </p>
+        </div>
+        <label className="flex cursor-pointer items-start gap-2 text-sm text-zinc-800 dark:text-zinc-200">
+          <input
+            type="checkbox"
+            className="mt-1 rounded border-zinc-300"
+            checked={generateProductDescription}
+            onChange={(e) => setGenerateProductDescription(e.target.checked)}
+          />
+          <span>Generuj też propozycję opisu produktu (w jednym żądaniu z ALTami)</span>
+        </label>
+        <div className="flex flex-col gap-1.5">
+          <label
+            htmlFor="reference-descriptions"
+            className="text-sm font-medium text-zinc-800 dark:text-zinc-200"
+          >
+            Przykładowe opisy podobnych produktów (opcjonalnie)
+          </label>
+          <p className="text-xs text-zinc-500 dark:text-zinc-400">
+            Wklej jeden lub kilka opisów. Kolejne oddziel pustą linią oraz linią z samymi trzema myślnikami:{" "}
+            <code className="rounded bg-zinc-100 px-1 dark:bg-zinc-800">---</code>
+          </p>
+          <textarea
+            id="reference-descriptions"
+            className="min-h-[120px] rounded-md border border-zinc-300 bg-white px-3 py-2 text-sm leading-relaxed dark:border-zinc-700 dark:bg-zinc-950"
+            placeholder={"Opis produktu A…\n---\nOpis produktu B…"}
+            value={referenceProductDescriptionsRaw}
+            onChange={(e) => setReferenceProductDescriptionsRaw(e.target.value)}
+          />
+        </div>
+      </section>
+
+      <section className="flex flex-col gap-3 rounded-xl border border-zinc-200 p-4 dark:border-zinc-800">
+        <div>
+          <h2 className="text-lg font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
+            Propozycja tytułu produktu
+          </h2>
+          <p className="mt-1 text-sm text-zinc-600 dark:text-zinc-400">
+            Agent zaproponuje tytuł SEO według schematu: styl + typ + kolor/materiał + model + pomieszczenie + gwint.
+          </p>
+        </div>
+        <label className="flex cursor-pointer items-start gap-2 text-sm text-zinc-800 dark:text-zinc-200">
+          <input
+            type="checkbox"
+            className="mt-1 rounded border-zinc-300"
+            checked={generateProductTitle}
+            onChange={(e) => setGenerateProductTitle(e.target.checked)}
+          />
+          <span>Generuj też propozycję tytułu produktu (w jednym żądaniu z ALTami)</span>
+        </label>
+      </section>
+
       <section className="flex flex-col gap-4 rounded-xl border border-zinc-200 p-4 dark:border-zinc-800">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <h2 className="text-lg font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
@@ -844,6 +946,41 @@ export function ProductPhotosClient() {
           <h2 className="border-b border-zinc-200 px-4 py-3 text-sm font-medium dark:border-zinc-800">
             Wynik
           </h2>
+          {result.proposedProductDescription ? (
+            <div className="border-b border-zinc-200 px-4 py-4 dark:border-zinc-800">
+              <p className="text-xs font-medium uppercase tracking-wide text-zinc-500">
+                Propozycja opisu produktu
+              </p>
+              <div className="mt-2 whitespace-pre-wrap text-sm leading-relaxed text-zinc-800 dark:text-zinc-200">
+                {result.proposedProductDescription}
+              </div>
+              <CopyButton text={result.proposedProductDescription} className="mt-2" />
+            </div>
+          ) : lastRunRequestedDescription ? (
+            <p className="border-b border-zinc-200 px-4 py-3 text-sm text-amber-800 dark:border-zinc-800 dark:text-amber-200">
+              Włączyłeś generowanie opisu, ale model nie zwrócił pola proposedProductDescription — sprawdź odpowiedź lub
+              spróbuj ponownie.
+            </p>
+          ) : null}
+          {result.proposedProductTitles?.length ? (
+            <div className="border-b border-zinc-200 px-4 py-4 dark:border-zinc-800">
+              <p className="text-xs font-medium uppercase tracking-wide text-zinc-500">
+                Propozycje tytułu produktu
+              </p>
+              <ol className="mt-2 list-decimal space-y-2 pl-5 text-sm text-zinc-800 dark:text-zinc-200">
+                {result.proposedProductTitles.map((t, i) => (
+                  <li key={i} className="break-words font-medium">
+                    <span>{t.title}</span>
+                    <CopyButton text={t.title} className="ml-2" />
+                  </li>
+                ))}
+              </ol>
+            </div>
+          ) : lastRunRequestedTitle ? (
+            <p className="border-b border-zinc-200 px-4 py-3 text-sm text-amber-800 dark:border-zinc-800 dark:text-amber-200">
+              Włączyłeś generowanie tytułów, ale model nie zwrócił pola proposedProductTitles — spróbuj ponownie.
+            </p>
+          ) : null}
           <ul className="divide-y divide-zinc-200 dark:divide-zinc-800">
             {result.images.map((img, i) => (
               <li

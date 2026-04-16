@@ -103,18 +103,24 @@ export function extractProductTextFromHtml(
     const customParts: string[] = [];
     for (const sel of customSelectors) {
       try {
+        const parts: string[] = [];
         $(sel).each((_, el) => {
-          const t = $(el).text().replace(/\s+/g, " ").trim();
-          if (t.length > 3) customParts.push(t);
+          const clone = $(el).clone();
+          clone.find("div,p,li,td,th,tr,h1,h2,h3,h4,h5,h6,br").after(" ");
+          const t = clone.text().replace(/\s+/g, " ").trim();
+          if (t.length > 3) parts.push(t);
         });
-      } catch {
-        // invalid CSS selector — silently skip
+        console.log(`[extractProductText] selector "${sel}": ${parts.length} element(s), ${parts.reduce((n, s) => n + s.length, 0)} chars`, parts);
+        customParts.push(...parts);
+      } catch (err) {
+        console.warn(`[extractProductText] invalid selector "${sel}":`, err);
       }
     }
     if (customParts.length > 0) {
       const combined = customParts.join("\n");
       return collapseWhitespace(combined).slice(0, MAX_CHARS);
     }
+    console.log("[extractProductText] no custom selector matched — falling back to heuristics");
   }
 
   const parts: string[] = [];
