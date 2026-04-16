@@ -36,6 +36,12 @@ yarn-error.log*
 # vercel
 .vercel
 
+# lokalne narzędzia / agenci (nie w repozytorium)
+.agents/
+.claude/
+.playwright-mcp/
+skills-lock.json
+
 # typescript
 *.tsbuildinfo
 next-env.d.ts
